@@ -31,6 +31,20 @@ To use the FastAPI backend on port 8000:
 1. Create `frontend/.env.local` containing `VITE_USE_MOCK=false`
 2. Restart `npm run dev`
 
+## Backend setup and tests
+
+The data layer (CSV loading, statistics, storage and caching) is in `backend/`. The API server is not added yet.
+
+Requires Python 3.10+. On Windows, from the repo root:
+
+```powershell
+python -m venv backend\.venv
+backend\.venv\Scripts\python -m pip install pytest
+backend\.venv\Scripts\python -m pytest backend
+```
+
+The app stores its data in `backend/voc.db`, which is created automatically. Delete that file to clear the saved data and caches.
+
 ## Production build
 
 ```bash
