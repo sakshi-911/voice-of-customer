@@ -111,11 +111,17 @@ def build_dashboard(filters: dict) -> dict:
 
 
 def rating_distribution(view: pd.DataFrame) -> list:
-    counts = view["rating"].dropna().astype(int).value_counts()
-    out = [{"rating": k, "label": f"{k}★", "count": int(counts.get(k, 0))} for k in range(1, 6)]
+    """Comments per star, and how many of them are mismatches (the words disagree with the stars)."""
+    rated = view.dropna(subset=["rating"])
+    counts = rated["rating"].astype(int).value_counts()
+    mismatches = rated.loc[rated["mismatch"], "rating"].astype(int).value_counts()
+    out = [
+        {"rating": k, "label": f"{k}★", "count": int(counts.get(k, 0)), "mismatches": int(mismatches.get(k, 0))}
+        for k in range(1, 6)
+    ]
     missing = int(view["rating"].isna().sum())
     if missing:
-        out.append({"rating": None, "label": "No rating", "count": missing})
+        out.append({"rating": None, "label": "No rating", "count": missing, "mismatches": 0})
     return out
 
 

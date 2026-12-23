@@ -40,15 +40,19 @@ npm run dev
 
 Open http://localhost:5173. The Vite dev server forwards `/api` to port 8000.
 
-## API modes
+## Screens and endpoints
 
-Set `VITE_API_MODE` in `frontend/.env.local`, then restart `npm run dev`.
+The frontend has no mock data. Every screen calls the backend.
 
-| Mode | Behaviour |
-| --- | --- |
-| `hybrid` (default) | Screens 1–2 use the real backend. Screens 3–5 use the in-browser mock, fed with the real AI labels from `GET /api/rows`. |
-| `live` | Every screen uses the backend. |
-| `mock` | No backend needed. |
+| Screen | Endpoint | Status |
+| --- | --- | --- |
+| 1 Upload & Analyse | `GET /api/status`, `POST /api/upload`, `POST /api/analyse` | done |
+| 2 Insights Dashboard | `GET /api/filters`, `GET /api/dashboard` | done |
+| 3 Themes | `GET /api/themes` | to do |
+| 4 Comment Explorer | `GET /api/comments` | to do |
+| 5 Executive Summary | `POST /api/summary` | to do |
+
+`GET /api/rows` returns every analysed row (the Screen 1 output) for building the remaining endpoints.
 
 ## Data
 

@@ -20,10 +20,12 @@ import Card from '../components/Card'
 import PageHeader from '../components/PageHeader'
 import ProgressBar from '../components/ProgressBar'
 import StatCard from '../components/StatCard'
-import { EXPECTED_HEADERS } from '../lib/csv'
 import { fmtBytes, fmtNum } from '../lib/ui'
 
 const MAX_BYTES = 5 * 1024 * 1024
+
+// Columns the backend looks for (it also accepts common synonyms, see backend/data.py).
+const EXPECTED_HEADERS = { id: 'feedback_id', date: 'date', city: 'city', channel: 'channel', rating: 'rating', comment: 'comment' }
 
 export default function UploadPage({ overview, onDataChanged, navigate }) {
   const inputRef = useRef(null)
@@ -132,10 +134,9 @@ export default function UploadPage({ overview, onDataChanged, navigate }) {
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-slate-800">{file.name}</p>
                 <p className="text-xs text-slate-400">
-                  {fmtBytes(file.size)} · {file.is_sample ? 'sample data loaded at start' : 'uploaded'}
+                  {fmtBytes(file.size)} · uploaded
                 </p>
               </div>
-              {file.is_sample && <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">Sample</span>}
             </div>
           )}
 
@@ -293,7 +294,7 @@ function AnalysisCard({ job, overview, onRun, navigate }) {
           <Sparkles className="size-5" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="font-semibold text-slate-900">{overview.analysed ? 'Sample results are ready' : 'Ready to analyse'}</p>
+          <p className="font-semibold text-slate-900">{overview.analysed ? 'Results are ready' : 'Ready to analyse'}</p>
           <p className="text-sm text-slate-500">
             {overview.analysed
               ? 'Run the AI analysis to watch it work, or open the dashboard.'

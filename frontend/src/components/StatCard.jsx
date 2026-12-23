@@ -7,13 +7,15 @@ const TONES = {
   slate: 'bg-slate-100 text-slate-500',
 }
 
-export default function StatCard({ icon: Icon, value, label, hint, tone = 'brand', onClick }) {
+export default function StatCard({ icon: Icon, value, label, hint, tone = 'brand', onClick, highlight = false }) {
   const Comp = onClick ? 'button' : 'div'
   return (
     <Comp
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`flex w-full items-center gap-3 rounded-xl border border-slate-200/80 bg-white p-3.5 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${
+      className={`flex w-full items-center gap-3 rounded-xl border p-3.5 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${
+        highlight ? 'border-amber-300 bg-amber-50/60 ring-1 ring-amber-200' : 'border-slate-200/80 bg-white'
+      } ${
         onClick ? 'cursor-pointer transition hover:border-brand-200 hover:shadow-md' : ''
       }`}
     >

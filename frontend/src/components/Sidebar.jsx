@@ -1,5 +1,4 @@
 import { Activity, CloudUpload, Database, FileText, LayoutDashboard, MessagesSquare, Tags, X } from 'lucide-react'
-import { apiMode } from '../api'
 
 export const NAV_ITEMS = [
   { id: 'upload', label: 'Upload & Analyse', icon: CloudUpload },
@@ -64,7 +63,6 @@ function SidebarContent({ current, onNavigate, overview, onClose }) {
               <Database className="size-3.5 text-brand-600" />
               Current dataset
             </span>
-            {apiMode !== 'live' && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">{apiMode === 'mock' ? 'Mock API' : 'Screens 1–2 live'}</span>}
           </div>
           <p className="mt-1.5 truncate text-slate-600" title={file.name}>
             {file.name}
