@@ -60,6 +60,20 @@ Upload a CSV on **Upload & Analyse**. Its columns are `feedback_id, date, city, 
 
 Results and the AI cache are stored in `data/voc.db`, a SQLite file. They survive refreshes and restarts. If you run the analysis again, it reuses the cache: 0 AI calls.
 
+## Backend setup and tests
+
+The data layer (CSV loading, statistics, storage and caching) is in `backend/`. The API server is not added yet.
+
+Requires Python 3.10+. On Windows, from the repo root:
+
+```powershell
+python -m venv backend\.venv
+backend\.venv\Scripts\python -m pip install pytest
+backend\.venv\Scripts\python -m pytest backend
+```
+
+The app stores its data in `backend/voc.db`, which is created automatically. Delete that file to clear the saved data and caches.
+
 ## Production build
 
 ```bash
