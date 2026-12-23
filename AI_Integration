@@ -1,0 +1,661 @@
+# classifier.py
+import hashlib
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from llm_client import LLMError, generate_json
+from prompts import (
+    CANONICAL_THEMES,
+    THEME_ALIAS_MAP,
+    VALID_SENTIMENTS,
+    build_classification_prompt,
+)
+
+CACHE_FILE = Path(__file__).parent / "data" / "analysis_cache.json"
+DEFAULT_BATCH_SIZE = 20
+
+
+def make_cache_key(feedback_id: str, comment: str) -> str:
+    raw = f"{feedback_id.strip()}::{comment.strip()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def load_cache(cache_path: Path = CACHE_FILE) -> dict[str, Any]:
+    try:
+        if not cache_path.exists():
+            return {}
+        return json.loads(cache_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_cache(cache: dict[str, Any], cache_path: Path = CACHE_FILE) -> None:
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def normalize_sentiment(raw: Any) -> str:
+    cleaned = str(raw or "").strip().lower()
+    if cleaned in VALID_SENTIMENTS:
+        return cleaned
+    if cleaned == "neutral":
+        return "mixed"
+    if "neg" in cleaned:
+        return "negative"
+    if "pos" in cleaned:
+        return "positive"
+    return "mixed"
+
+
+def normalize_theme(raw: Any) -> str:
+    cleaned = str(raw or "").strip()
+    for canonical in CANONICAL_THEMES:
+        if canonical.lower() == cleaned.lower():
+            return canonical
+    alias = THEME_ALIAS_MAP.get(cleaned.lower())
+    if alias:
+        return alias
+    for canonical in CANONICAL_THEMES:
+        if cleaned.lower() and cleaned.lower() in canonical.lower():
+            return canonical
+    return "Customer Support"
+
+
+def detect_mismatch(rating: Any, sentiment: str) -> bool:
+    """Deterministic business rule: high star rating paired with negative comment."""
+    try:
+        return float(rating) >= 4 and sentiment == "negative"
+    except (TypeError, ValueError):
+        return False
+
+
+def _mock_classify_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic offline classifier for mock_mode=True (zero LLM calls)."""
+    text = str(row["comment"]).lower()
+
+    hinglish_markers = ["bhai", "ghanta", "khana", "thanda", "mast", "paisa", "kat gaya", "nahi", "hua", "aaya"]
+    is_hinglish = any(tok in text for tok in hinglish_markers)
+
+    # Theme rules
+    if any(k in text for k in ["debit", "refund", "payment", "paisa"]):
+        theme = "Payments & Refunds"
+    elif any(k in text for k in ["fee", "price", "coupon", "discount", "expensive"]):
+        theme = "Pricing & Offers"
+    elif any(k in text for k in ["bot", "ticket", "support", "agent"]):
+        theme = "Customer Support"
+    elif any(k in text for k in ["crash", "slow", "otp", "login", "app is smooth"]):
+        theme = "App Experience"
+    elif any(k in text for k in ["missing", "wrong order", "instead of", "received only"]):
+        theme = "Order Accuracy"
+    elif any(k in text for k in ["stale", "soggy", "quantity", "packaging", "smelled"]):
+        theme = "Food Quality & Quantity"
+    else:
+        theme = "Delivery & Rider"
+
+    # Sentiment rules
+    has_pos = any(k in text for k in ["fast", "great", "loved", "smooth", "polite", "impressed", "resolved", "mast", "accurate", "within minutes", "good food"])
+    has_neg = any(k in text for k in ["late", "cold", "soggy", "stale", "missing", "wrong", "twice", "fail", "kat gaya", "crash", "slow", "never", "bot loop", "no response", "closed", "high", "expensive", "only 20", "higher", "less than", "ghanta", "thanda", "70"])
+
+    if has_pos and has_neg:
+        sentiment = "mixed"
+    elif has_neg:
+        sentiment = "negative"
+    else:
+        sentiment = "positive"
+
+    return {
+        "feedback_id": str(row["feedback_id"]),
+        "sentiment": sentiment,
+        "theme": theme,
+        "is_hinglish": is_hinglish,
+    }
+
+
+def classify_feedback_rows(
+    rows: list[dict[str, Any]],
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    mock_mode: Optional[bool] = None,
+    cache_path: Path = CACHE_FILE,
+) -> dict[str, Any]:
+    """
+    End-to-end classifier:
+    - Excludes & counts empty comments
+    - Reuses cached classifications so no comment is analysed twice
+    - Batches uncached rows through llm_client.generate_json (Gemini -> Groq)
+    - Saves progress after every batch
+    """
+    if mock_mode is None:
+        mock_mode = os.getenv("MOCK_MODE", "false").strip().lower() == "true"
+
+    safe_batch_size = max(5, min(50, int(batch_size or DEFAULT_BATCH_SIZE)))
+    empty_rows: list[dict[str, Any]] = []
+    valid_rows: list[dict[str, Any]] = []
+
+    for idx, r in enumerate(rows):
+        comment = str(r.get("comment") or "").strip()
+        cleaned = {
+            "feedback_id": str(r.get("feedback_id") or f"ROW_{idx + 1}").strip(),
+            "date": str(r.get("date") or "").strip(),
+            "city": str(r.get("city") or "Unknown").strip(),
+            "channel": str(r.get("channel") or "Unknown").strip(),
+            "rating": int(float(r.get("rating") or 0)),
+            "comment": comment,
+        }
+        if not comment:
+            empty_rows.append(cleaned)
+        else:
+            valid_rows.append(cleaned)
+
+    cache = load_cache(cache_path)
+    uncached: list[dict[str, Any]] = []
+    cache_hits = 0
+
+    for row in valid_rows:
+        key = make_cache_key(row["feedback_id"], row["comment"])
+        if key in cache:
+            cache_hits += 1
+        else:
+            uncached.append(row)
+
+    api_calls_made = 0
+    newly_analysed = 0
+    providers_used: set[str] = set()
+    errors: list[str] = []
+
+    for i in range(0, len(uncached), safe_batch_size):
+        batch = uncached[i : i + safe_batch_size]
+        try:
+            if mock_mode:
+                ai_items = [_mock_classify_row(r) for r in batch]
+                provider = "mock"
+            else:
+                prompt = build_classification_prompt(batch)
+                parsed, provider = generate_json(prompt, temperature=0.0)
+                api_calls_made += 1
+                if isinstance(parsed, dict) and isinstance(parsed.get("results"), list):
+                    ai_items = parsed["results"]
+                elif isinstance(parsed, list):
+                    ai_items = parsed
+                else:
+                    raise ValueError("Expected JSON object with 'results' list.")
+
+            providers_used.add(provider)
+            by_id = {str(item.get("feedback_id", "")).strip(): item for item in ai_items}
+
+            for row in batch:
+                item = by_id.get(row["feedback_id"])
+                if not item:
+                    errors.append(f"Missing AI result for {row['feedback_id']}")
+                    continue
+
+                sentiment = normalize_sentiment(item.get("sentiment"))
+                theme = normalize_theme(item.get("theme"))
+                is_mismatch = detect_mismatch(row["rating"], sentiment)
+                is_hinglish = bool(item.get("is_hinglish", False))
+
+                cache[make_cache_key(row["feedback_id"], row["comment"])] = {
+                    **row,
+                    "sentiment": sentiment,
+                    "theme": theme,
+                    "is_mismatch": is_mismatch,
+                    "is_hinglish": is_hinglish,
+                    "provider": provider,
+                    "analysed_at": datetime.now(timezone.utc).isoformat(),
+                }
+                newly_analysed += 1
+
+            # Persist after every batch
+            save_cache(cache, cache_path)
+
+        except LLMError as exc:
+            errors.append(f"Batch {i // safe_batch_size + 1}: {exc}")
+            break
+        except Exception as exc:
+            errors.append(f"Batch {i // safe_batch_size + 1}: {exc}")
+            break
+
+    analysed_comments = [
+        cache[make_cache_key(row["feedback_id"], row["comment"])]
+        for row in valid_rows
+        if make_cache_key(row["feedback_id"], row["comment"]) in cache
+    ]
+
+    return {
+        "meta": {
+            "total_rows": len(rows),
+            "empty_comments_count": len(empty_rows),
+            "valid_comments_count": len(valid_rows),
+            "analysed_count": len(analysed_comments),
+            "cache_hits": cache_hits,
+            "newly_analysed": newly_analysed,
+            "api_calls_made": api_calls_made,
+            "batch_size": safe_batch_size,
+            "mock_mode": mock_mode,
+            "providers_used": sorted(providers_used),
+            "errors": errors,
+        },
+        "comments": analysed_comments,
+    }
+
+
+def aggregate_themes(analysed_comments: list[dict[str, Any]]) -> dict[str, Any]:
+    """Single source of truth for theme counts; sum(count) == len(analysed_comments)."""
+    buckets: dict[str, dict[str, Any]] = {}
+
+    for c in analysed_comments:
+        theme = c["theme"]
+        if theme not in buckets:
+            buckets[theme] = {
+                "theme": theme,
+                "count": 0,
+                "positive": 0,
+                "mixed": 0,
+                "negative": 0,
+                "mismatch_count": 0,
+                "hinglish_count": 0,
+                "rating_sum": 0,
+            }
+        b = buckets[theme]
+        b["count"] += 1
+        b[c["sentiment"]] += 1
+        if c.get("is_mismatch"):
+            b["mismatch_count"] += 1
+        if c.get("is_hinglish"):
+            b["hinglish_count"] += 1
+        b["rating_sum"] += float(c.get("rating", 0))
+
+    themes = [
+        {
+            "theme": b["theme"],
+            "count": b["count"],
+            "positive": b["positive"],
+            "mixed": b["mixed"],
+            "negative": b["negative"],
+            "mismatch_count": b["mismatch_count"],
+            "hinglish_count": b["hinglish_count"],
+            "avg_rating": round(b["rating_sum"] / b["count"], 2) if b["count"] else 0.0,
+        }
+        for b in buckets.values()
+    ]
+    themes.sort(key=lambda x: (-x["negative"], -x["count"]))
+    total_theme_count = sum(t["count"] for t in themes)
+
+    return {
+        "themes": themes,
+        "total_theme_count": total_theme_count,
+        "total_analysed": len(analysed_comments),
+        "counts_match": total_theme_count == len(analysed_comments),
+    }
+
+
+import json
+import os
+from typing import Any, Union
+from urllib import request
+
+
+class LLMError(RuntimeError):
+    """Raised when no configured LLM provider can return valid JSON."""
+
+
+def _extract_json(content: str) -> Union[dict[str, Any], list[Any]]:
+    try:
+        parsed = json.loads(content)
+    except json.JSONDecodeError:
+        start = content.find("{")
+        array_start = content.find("[")
+        candidates = [index for index in (start, array_start) if index >= 0]
+        if not candidates:
+            raise
+        start = min(candidates)
+        if start == array_start:
+            end = content.rfind("]")
+        else:
+            end = content.rfind("}")
+        if end < start:
+            raise
+        parsed = json.loads(content[start : end + 1])
+
+    if not isinstance(parsed, (dict, list)):
+        raise ValueError("LLM response must be a JSON object or array.")
+    return parsed
+
+
+def _generate_with_gemini(prompt: str, temperature: float) -> Union[dict[str, Any], list[Any]]:
+    api_key = os.getenv("GEMINI_API_KEY")
+    model = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not configured")
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": temperature,
+                "responseMimeType": "application/json",
+            },
+        }).encode("utf-8")
+    http_request = request.Request(
+        f"{url}?key={api_key}",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with request.urlopen(http_request, timeout=60) as response:
+        response_data = json.loads(response.read().decode("utf-8"))
+    content = response_data["candidates"][0]["content"]["parts"][0]["text"]
+    return _extract_json(content)
+
+
+def _generate_with_groq(prompt: str, temperature: float) -> Union[dict[str, Any], list[Any]]:
+    api_key = os.getenv("GROQ_API_KEY")
+    model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY is not configured")
+
+    payload = json.dumps({
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": temperature,
+            "response_format": {"type": "json_object"},
+        }).encode("utf-8")
+    http_request = request.Request(
+        "https://api.groq.com/openai/v1/chat/completions",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with request.urlopen(http_request, timeout=60) as response:
+        response_data = json.loads(response.read().decode("utf-8"))
+    content = response_data["choices"][0]["message"]["content"]
+    return _extract_json(content)
+
+
+def generate_json(prompt: str, temperature: float = 0.0) -> tuple[Union[dict[str, Any], list[Any]], str]:
+    failures: list[str] = []
+    for provider, call in (
+        ("gemini", _generate_with_gemini),
+        ("groq", _generate_with_groq),
+    ):
+        try:
+            return call(prompt, temperature), provider
+        except Exception as exc:
+            failures.append(f"{provider}: {exc}")
+
+    raise LLMError("No LLM provider succeeded. " + " | ".join(failures))
+
+
+# prompts.py
+import json
+from typing import Any
+
+VALID_SENTIMENTS = ["positive", "negative", "mixed"]
+
+CANONICAL_THEMES = [
+    "Delivery & Rider",
+    "Food Quality & Quantity",
+    "Order Accuracy",
+    "Payments & Refunds",
+    "Pricing & Offers",
+    "App Experience",
+    "Customer Support",
+]
+
+# Alias fallback map so slight LLM label drift never creates duplicate theme names
+THEME_ALIAS_MAP = {
+    "delivery": "Delivery & Rider",
+    "late delivery": "Delivery & Rider",
+    "delivery delay": "Delivery & Rider",
+    "rider": "Delivery & Rider",
+    "eta": "Delivery & Rider",
+    "food": "Food Quality & Quantity",
+    "food quality": "Food Quality & Quantity",
+    "packaging": "Food Quality & Quantity",
+    "portion": "Food Quality & Quantity",
+    "quantity": "Food Quality & Quantity",
+    "wrong order": "Order Accuracy",
+    "missing item": "Order Accuracy",
+    "missing items": "Order Accuracy",
+    "payment": "Payments & Refunds",
+    "payments": "Payments & Refunds",
+    "refund": "Payments & Refunds",
+    "refunds": "Payments & Refunds",
+    "pricing": "Pricing & Offers",
+    "fees": "Pricing & Offers",
+    "coupon": "Pricing & Offers",
+    "coupons": "Pricing & Offers",
+    "app": "App Experience",
+    "app bug": "App Experience",
+    "login": "App Experience",
+    "otp": "App Experience",
+    "support": "Customer Support",
+    "customer service": "Customer Support",
+    "ticket": "Customer Support",
+    "chatbot": "Customer Support",
+}
+
+
+def build_classification_prompt(batch: list[dict[str, Any]]) -> str:
+    """
+    Prompt for batched sentiment + theme classification (Gemini & Groq compatible).
+    Uses a top-level {"results": [...]} object so Groq json_object mode always works.
+    """
+    payload = [
+        {"feedback_id": str(row["feedback_id"]), "comment": str(row["comment"])}
+        for row in batch
+    ]
+    return f"""You are a Voice-of-Customer analyst for QuickBite, an Indian food-delivery app.
+
+For EACH comment below, return an object with:
+- "feedback_id": exact ID from the input
+- "sentiment": strictly ONE of {json.dumps(VALID_SENTIMENTS)}
+  * Use "mixed" if the comment has BOTH praise and a complaint (e.g., "Food was great but delivery was 30 minutes late").
+- "theme": strictly ONE canonical label from:
+  {json.dumps(CANONICAL_THEMES)}
+  * For "mixed" comments, pick the theme of the PRIMARY complaint/actionable issue.
+- "is_hinglish": true if written in Hinglish (Hindi in English letters), else false.
+  * Understand Hinglish accurately (e.g., "khana thanda tha" = cold food, "paisa kat gaya" = money deducted, "mast tha" = great).
+
+Return ONLY a JSON object with this exact shape:
+{{
+  "results": [
+    {{
+      "feedback_id": "FB001",
+      "sentiment": "positive",
+      "theme": "Delivery & Rider",
+      "is_hinglish": false
+    }}
+  ]
+}}
+
+Comments to classify:
+{json.dumps(payload, ensure_ascii=False, indent=2)}
+"""
+
+
+def build_summary_prompt(verified_facts: dict[str, Any]) -> str:
+    """
+    Prompt for the one-page Executive Summary.
+    All numeric metrics are pre-computed in code and passed read-only.
+    """
+    return f"""You are a Principal Product Manager at QuickBite writing a crisp one-page Voice-of-Customer Executive Summary for leadership.
+
+STRICT RULES:
+1. Use ONLY the exact numbers from VERIFIED_FACTS below. NEVER invent, alter, or re-round any count or percentage.
+2. Write in a direct, executive-ready tone.
+3. Provide one entry in "issue_narratives" per item in "top_3_issues", in the same order, using the exact "theme" string.
+4. Recommend concrete QuickBite actions (Ops, Product, Payments, Support, Restaurant Quality).
+
+VERIFIED_FACTS:
+{json.dumps(verified_facts, ensure_ascii=False, indent=2)}
+
+Return ONLY a JSON object with this exact shape:
+{{
+  "headline": "Short executive headline",
+  "executive_overview": "2-3 sentence overview referencing the exact KPI counts",
+  "issue_narratives": [
+    {{
+      "theme": "Exact theme name from top_3_issues",
+      "root_cause_insight": "Concise root-cause takeaway",
+      "recommended_action": "Specific action to take next",
+      "owner_team": "e.g., Delivery Ops"
+    }}
+  ],
+  "mismatch_note": "1-2 sentences on high-rating angry comment mismatches",
+  "closing_priority": "Single highest-leverage next step for leadership"
+}}
+"""
+
+# summary.py
+import os
+from collections import Counter
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from classifier import aggregate_themes
+from llm_client import generate_json
+from prompts import build_summary_prompt
+
+
+def build_verified_facts(dataset: dict[str, Any]) -> dict[str, Any]:
+    """Computes all numbers deterministically in code (guaranteed to match Dashboard)."""
+    comments: list[dict[str, Any]] = dataset.get("comments", [])
+    meta: dict[str, Any] = dataset.get("meta", {})
+    total = len(comments)
+
+    sentiment_counts = Counter(c["sentiment"] for c in comments)
+    mismatch_count = sum(1 for c in comments if c.get("is_mismatch"))
+    avg_rating = round(sum(float(c.get("rating", 0)) for c in comments) / total, 2) if total else 0.0
+
+    neg_by_city = Counter(c["city"] for c in comments if c["sentiment"] == "negative")
+    neg_by_channel = Counter(c["channel"] for c in comments if c["sentiment"] == "negative")
+
+    top_city = neg_by_city.most_common(1)[0] if neg_by_city else ("N/A", 0)
+    top_channel = neg_by_channel.most_common(1)[0] if neg_by_channel else ("N/A", 0)
+
+    theme_agg = aggregate_themes(comments)
+    neg_total = sentiment_counts.get("negative", 0)
+
+    top_3_issues = []
+    for rank, t in enumerate(theme_agg["themes"][:3], start=1):
+        seen_texts = set()
+        samples = []
+        for c in comments:
+            if c["theme"] == t["theme"] and c["sentiment"] == "negative":
+                key = c["comment"].strip().lower()
+                if key not in seen_texts:
+                    seen_texts.add(key)
+                    samples.append(
+                        {
+                            "feedback_id": c["feedback_id"],
+                            "city": c["city"],
+                            "channel": c["channel"],
+                            "rating": c["rating"],
+                            "comment": c["comment"],
+                        }
+                    )
+                if len(samples) >= 2:
+                    break
+
+        top_3_issues.append(
+            {
+                "rank": rank,
+                "theme": t["theme"],
+                "total_comments": t["count"],
+                "negative_count": t["negative"],
+                "mixed_count": t["mixed"],
+                "positive_count": t["positive"],
+                "avg_rating": t["avg_rating"],
+                "mismatch_count": t["mismatch_count"],
+                "share_of_negative_pct": round((t["negative"] / neg_total) * 100, 1) if neg_total else 0.0,
+                "sample_comments": samples,
+            }
+        )
+
+    return {
+        "meta": {
+            "total_rows": meta.get("total_rows", total),
+            "empty_comments_count": meta.get("empty_comments_count", 0),
+            "analysed_count": total,
+        },
+        "kpis": {
+            "total_analysed": total,
+            "avg_rating": avg_rating,
+            "positive": sentiment_counts.get("positive", 0),
+            "mixed": sentiment_counts.get("mixed", 0),
+            "negative": neg_total,
+            "positive_pct": round((sentiment_counts.get("positive", 0) / total) * 100, 1) if total else 0.0,
+            "mixed_pct": round((sentiment_counts.get("mixed", 0) / total) * 100, 1) if total else 0.0,
+            "negative_pct": round((neg_total / total) * 100, 1) if total else 0.0,
+            "mismatch_count": mismatch_count,
+        },
+        "top_negative_city": {"city": top_city[0], "negative_count": top_city[1]},
+        "top_negative_channel": {"channel": top_channel[0], "negative_count": top_channel[1]},
+        "top_3_issues": top_3_issues,
+    }
+
+
+def _mock_narrative(facts: dict[str, Any]) -> dict[str, Any]:
+    k = facts["kpis"]
+    city = facts["top_negative_city"]
+    channel = facts["top_negative_channel"]
+    return {
+        "headline": f"QuickBite VoC Brief: {k['negative']} Negative Comments Across {k['total_analysed']} Analysed",
+        "executive_overview": (
+            f"Out of {facts['meta']['total_rows']} rows ({facts['meta']['empty_comments_count']} empty excluded), "
+            f"{k['total_analysed']} valid comments were analysed with an average rating of {k['avg_rating']}/5. "
+            f"Negative sentiment stands at {k['negative']} ({k['negative_pct']}%), led by {city['city']} "
+            f"({city['negative_count']} negative) via {channel['channel']} ({channel['negative_count']} negative)."
+        ),
+        "issue_narratives": [
+            {
+                "theme": issue["theme"],
+                "root_cause_insight": f"{issue['theme']} accounts for {issue['negative_count']} negative comments ({issue['share_of_negative_pct']}% of all negative feedback).",
+                "recommended_action": f"Prioritize a focused root-cause audit and SLA fix for {issue['theme']}.",
+                "owner_team": "Product & Ops",
+            }
+            for issue in facts["top_3_issues"]
+        ],
+        "mismatch_note": (
+            f"Detected {k['mismatch_count']} rating-vs-sentiment mismatches (high star rating with angry text). "
+            "Review these in the Comment Explorer to prevent false-positive CSAT reporting."
+        ),
+        "closing_priority": (
+            f"Fix the #1 driver ({facts['top_3_issues'][0]['theme']}) first to reduce negative volume fastest."
+            if facts["top_3_issues"]
+            else "Continue monitoring incoming feedback."
+        ),
+    }
+
+
+def generate_executive_summary(
+    dataset: dict[str, Any],
+    mock_mode: Optional[bool] = None,
+) -> dict[str, Any]:
+    """Generates the one-page Executive Summary using verified code metrics + LLM narrative."""
+    if mock_mode is None:
+        mock_mode = os.getenv("MOCK_MODE", "false").strip().lower() == "true"
+
+    facts = build_verified_facts(dataset)
+    if facts["kpis"]["total_analysed"] == 0:
+        raise ValueError("No analysed comments available. Run classifier first.")
+
+    if mock_mode:
+        narrative = _mock_narrative(facts)
+        provider = "mock"
+    else:
+        prompt = build_summary_prompt(facts)
+        narrative, provider = generate_json(prompt, temperature=0.2)
+
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "provider": provider,
+        "verified_facts": facts,
+        "narrative": narrative,
+    }
