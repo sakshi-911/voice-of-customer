@@ -6,7 +6,7 @@ import { parseFeedbackCsv } from '../lib/csv'
 import { labelComment, normaliseComment, THEME_DESCRIPTIONS } from './labeler'
 import { renderReport, writeNarrative } from './mockNarrative'
 
-const SENTIMENTS = ['positive', 'neutral', 'negative']
+const SENTIMENTS = ['positive', 'mixed', 'negative']
 const BATCH_SIZE = 20
 const MAX_BYTES = 5 * 1024 * 1024
 const DELAY = { request: 120, status: 30, upload: 350, themes: 600, llmBatch: 380, cachedBatch: 60, summary: 900 }
@@ -39,7 +39,7 @@ function groupBy(rows, key) {
 }
 
 function countSentiment(rows) {
-  const c = { positive: 0, neutral: 0, negative: 0 }
+  const c = { positive: 0, mixed: 0, negative: 0 }
   for (const r of rows) if (r.sentiment in c) c[r.sentiment] += 1
   return c
 }
@@ -75,6 +75,23 @@ function loadDataset(text, file) {
     analysed_at: null,
   }
   job = idleJob()
+  summaryCache = null
+}
+
+// Hybrid mode: Screens 2-5 compute from the real rows + AI labels that Screen 1's backend
+// produced (GET /api/rows), until each screen gets its own backend endpoint.
+let backendThemes = {}
+export function loadBackendRows(payload) {
+  if (db?.fromBackend && db.analysed_at === payload.analysed_at) return
+  backendThemes = Object.fromEntries((payload.themes || []).map((t) => [t.name, t.description]))
+  db = {
+    file: db?.file ?? null,
+    info: payload.info,
+    rows: payload.rows.map((r) => ({ ...r, mismatch: !r.is_empty && isMismatch(r) })),
+    analysed: true,
+    analysed_at: payload.analysed_at,
+    fromBackend: true,
+  }
   summaryCache = null
 }
 
@@ -121,7 +138,7 @@ function dominantOf(s, n) {
   if (!n) return 'mixed'
   if (s.negative / n >= 0.6) return 'negative'
   if (s.positive / n >= 0.6) return 'positive'
-  if (s.neutral / n >= 0.6) return 'neutral'
+  if (s.mixed / n >= 0.6) return 'mixed'
   return 'mixed'
 }
 
@@ -131,7 +148,7 @@ function themeStats(rows) {
       const s = countSentiment(list)
       return {
         name,
-        description: THEME_DESCRIPTIONS[name] ?? '',
+        description: backendThemes[name] ?? THEME_DESCRIPTIONS[name] ?? '',
         count: list.length,
         pct: pct(list.length, rows.length),
         ...s,
@@ -256,7 +273,7 @@ export async function getDashboard(filters = {}) {
       in_view: n,
       ...s,
       positive_pct: pct(s.positive, n),
-      neutral_pct: pct(s.neutral, n),
+      mixed_pct: pct(s.mixed, n),
       negative_pct: pct(s.negative, n),
       avg_rating: rated.length ? round1(rated.reduce((a, r) => a + r.rating, 0) / rated.length) : null,
       rated: rated.length,

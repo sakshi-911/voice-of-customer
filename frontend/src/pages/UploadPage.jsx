@@ -188,7 +188,7 @@ export default function UploadPage({ overview, onDataChanged, navigate }) {
         <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatCard icon={Table} value={fmtNum(info.total_rows)} label="Total rows" />
           <StatCard icon={MessageSquareOff} tone="amber" value={fmtNum(info.empty_comments)} label="Empty comments" hint="Skipped by the AI" />
-          <StatCard icon={Sparkles} value={fmtNum(info.analysable_comments)} label="Comments to analyse" />
+          <StatCard icon={Sparkles} value={fmtNum(info.analysable_comments)} label="Valid comments" hint="Sent to the AI" />
           <StatCard icon={Database} tone="green" value={fmtNum(overview.cached_comments)} label="Already in cache" hint="No AI call needed" />
         </div>
       )}
@@ -219,7 +219,7 @@ function AnalysisCard({ job, overview, onRun, navigate }) {
               <ProgressBar value={pctDone} />
             </div>
             <p className="mt-2 text-xs tabular-nums text-slate-500">
-              {job.processed} of {job.total} comments · {job.from_cache} from cache · {job.llm_calls} AI calls
+              {job.processed} of {job.total} valid comments · {job.from_cache} from cache · {job.llm_calls} AI calls
             </p>
           </div>
         </div>
@@ -229,6 +229,8 @@ function AnalysisCard({ job, overview, onRun, navigate }) {
 
   if (job.status === 'done') {
     const secs = ((job.finished_at - job.started_at) / 1000).toFixed(1)
+    const info = overview.info || {}
+    const via = { groq: 'Groq', gemini: 'Gemini', mock: 'mock AI' }[job.provider] || (job.llm_calls ? job.provider : 'cache only')
     return (
       <Card className="mt-4">
         <div className="flex flex-col gap-4 md:flex-row md:items-center">
@@ -238,7 +240,10 @@ function AnalysisCard({ job, overview, onRun, navigate }) {
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-slate-900">Analysis complete</p>
             <p className="text-sm text-slate-500">
-              {job.total} comments analysed in {secs}s · {job.llm_calls} AI calls · {job.from_cache} answers from cache
+              {info.total_rows} of {info.total_rows} rows processed · {job.total} labelled by AI · {info.empty_comments} empty skipped
+            </p>
+            <p className="text-xs tabular-nums text-slate-400">
+              {job.llm_calls} AI calls · {job.from_cache} answers from cache · {secs}s · via {via}
             </p>
             <div className="mt-3">
               <ProgressBar value={100} tone="green" />

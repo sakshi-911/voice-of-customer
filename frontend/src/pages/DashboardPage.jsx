@@ -111,7 +111,7 @@ export default function DashboardPage({ overview, version, navigate }) {
                         <YAxis allowDecimals={false} tick={AXIS_TICK} tickLine={false} axisLine={false} width={40} />
                         <Tooltip cursor={{ fill: '#f8fafc' }} content={<ChartTooltip />} />
                         <Bar dataKey="positive" name="Positive" stackId="s" fill={SENTIMENT_STYLES.positive.color} maxBarSize={56} isAnimationActive={false} />
-                        <Bar dataKey="neutral" name="Neutral" stackId="s" fill={SENTIMENT_STYLES.neutral.color} maxBarSize={56} isAnimationActive={false} />
+                        <Bar dataKey="mixed" name="Mixed" stackId="s" fill={SENTIMENT_STYLES.mixed.color} maxBarSize={56} isAnimationActive={false} />
                         <Bar
                           dataKey="negative"
                           name="Negative"
@@ -155,7 +155,7 @@ function Kpis({ k, filtered, onMismatch }) {
         hint={filtered ? `of ${k.analysed} analysed` : `${k.total_rows} rows · ${k.empty_comments} empty`}
       />
       <StatCard icon={Smile} tone="green" value={fmtPct(k.positive_pct)} label="Positive" hint={`${k.positive} comments`} />
-      <StatCard icon={Meh} tone="amber" value={fmtPct(k.neutral_pct)} label="Neutral" hint={`${k.neutral} comments`} />
+      <StatCard icon={Meh} tone="amber" value={fmtPct(k.mixed_pct)} label="Mixed" hint={`${k.mixed} comments`} />
       <StatCard icon={Frown} tone="red" value={fmtPct(k.negative_pct)} label="Negative" hint={`${k.negative} comments`} />
       <StatCard
         icon={Star}
@@ -239,7 +239,7 @@ function BreakdownList({ items, iconFor, active, onSelect }) {
                   <span className="font-semibold text-slate-900">{fmtPct(item.pct)}</span> · {item.total}
                 </span>
               </div>
-              <SentimentBar positive={item.positive} neutral={item.neutral} negative={item.negative} />
+              <SentimentBar positive={item.positive} mixed={item.mixed} negative={item.negative} />
             </button>
           </li>
         )

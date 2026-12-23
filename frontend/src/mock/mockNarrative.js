@@ -93,7 +93,7 @@ export function renderReport(facts, narrative, generatedAt) {
     '## Customer mood',
     '',
     `- Positive: ${s.positive.count} (${s.positive.pct}%)`,
-    `- Neutral: ${s.neutral.count} (${s.neutral.pct}%)`,
+    `- Mixed: ${s.mixed.count} (${s.mixed.pct}%)`,
     `- Negative: ${s.negative.count} (${s.negative.pct}%)`,
     `- Average rating: ${facts.avg_rating ?? 'n/a'} / 5`,
     `- Rating-sentiment mismatches: ${facts.mismatches}`,

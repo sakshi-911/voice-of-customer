@@ -1,1 +1,19 @@
+# documents (from the original .gitignore)
 *.pdf
+
+# secrets
+.env
+.env.local
+
+# local database (analysis results + AI cache)
+*.db
+
+# python
+__pycache__/
+.venv/
+
+# node
+node_modules/
+dist/
+
+.DS_Store

@@ -16,7 +16,7 @@ import {
   Target,
   TriangleAlert,
 } from 'lucide-react'
-import { api, isMock } from '../api'
+import { api } from '../api'
 import Button from '../components/Button'
 import Card from '../components/Card'
 import PageHeader from '../components/PageHeader'
@@ -132,7 +132,7 @@ export default function SummaryPage({ overview, version, navigate }) {
               <p className="mt-3 text-xs text-slate-400">
                 Based on {f.analysed} analysed comments ({f.total_rows} rows, {f.empty_comments} empty) · Generated{' '}
                 {fmtDateTime(data.generated_at)}
-                {data.from_cache ? ' · from cache' : ''} · {isMock ? 'Mock AI' : data.provider}
+                {data.from_cache ? ' · from cache' : ''} · {data.provider === 'mock' ? 'Mock AI' : data.provider}
               </p>
             </div>
           </div>
@@ -140,7 +140,7 @@ export default function SummaryPage({ overview, version, navigate }) {
 
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
           <StatCard icon={Smile} tone="green" value={fmtPct(f.sentiment.positive.pct)} label="Positive" hint={`${f.sentiment.positive.count} comments`} />
-          <StatCard icon={Meh} tone="amber" value={fmtPct(f.sentiment.neutral.pct)} label="Neutral" hint={`${f.sentiment.neutral.count} comments`} />
+          <StatCard icon={Meh} tone="amber" value={fmtPct(f.sentiment.mixed.pct)} label="Mixed" hint={`${f.sentiment.mixed.count} comments`} />
           <StatCard icon={Frown} tone="red" value={fmtPct(f.sentiment.negative.pct)} label="Negative" hint={`${f.sentiment.negative.count} comments`} />
           <StatCard icon={Star} tone="yellow" value={f.avg_rating != null ? `${f.avg_rating}/5` : '—'} label="Average rating" />
           <StatCard

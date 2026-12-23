@@ -15,13 +15,12 @@ import {
 } from 'lucide-react'
 
 export const BRAND = '#dc3a2b'
-export const SENTIMENTS = ['positive', 'neutral', 'negative']
+export const SENTIMENTS = ['positive', 'mixed', 'negative']
 
 export const SENTIMENT_STYLES = {
   positive: { label: 'Positive', color: '#16a34a', pill: 'bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500' },
-  neutral: { label: 'Neutral', color: '#f59e0b', pill: 'bg-amber-50 text-amber-700', dot: 'bg-amber-400' },
-  negative: { label: 'Negative', color: '#ef4444', pill: 'bg-red-50 text-red-600', dot: 'bg-red-500' },
   mixed: { label: 'Mixed', color: '#f59e0b', pill: 'bg-amber-50 text-amber-700', dot: 'bg-amber-400' },
+  negative: { label: 'Negative', color: '#ef4444', pill: 'bg-red-50 text-red-600', dot: 'bg-red-500' },
 }
 
 export const sentimentOptions = SENTIMENTS.map((s) => ({ value: s, label: SENTIMENT_STYLES[s].label }))

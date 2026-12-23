@@ -1,16 +1,16 @@
 import { SENTIMENT_STYLES, SENTIMENTS } from '../lib/ui'
 
 /** Thin stacked bar: green / amber / red share of a group's comments. */
-export default function SentimentBar({ positive = 0, neutral = 0, negative = 0, className = 'h-1.5' }) {
-  const total = positive + neutral + negative
+export default function SentimentBar({ positive = 0, mixed = 0, negative = 0, className = 'h-1.5' }) {
+  const total = positive + mixed + negative
   const width = (n) => `${total ? (n / total) * 100 : 0}%`
   return (
     <div
       className={`flex w-full overflow-hidden rounded-full bg-slate-100 ${className}`}
-      title={`Positive ${positive} · Neutral ${neutral} · Negative ${negative}`}
+      title={`Positive ${positive} · Mixed ${mixed} · Negative ${negative}`}
     >
       <div className="bg-emerald-500" style={{ width: width(positive) }} />
-      <div className="bg-amber-400" style={{ width: width(neutral) }} />
+      <div className="bg-amber-400" style={{ width: width(mixed) }} />
       <div className="bg-red-500" style={{ width: width(negative) }} />
     </div>
   )

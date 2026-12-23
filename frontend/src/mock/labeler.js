@@ -22,9 +22,9 @@ const KNOWN = {
   'delivery took over an hour, tracking kept saying 5 mins.': ['negative', 'Delivery'],
   'eta showed 25 mins, got it after 70.': ['negative', 'Delivery'],
   'bhai 1 ghanta lag gaya delivery mein, khana thanda tha': ['negative', 'Delivery'],
-  'food was great but delivery was 30 minutes late.': ['neutral', 'Delivery'],
+  'food was great but delivery was 30 minutes late.': ['mixed', 'Delivery'],
   'khana mast tha aur time pe aaya': ['positive', 'Food Quality'],
-  'fast delivery but the fries were soggy.': ['neutral', 'Food Quality'],
+  'fast delivery but the fries were soggy.': ['mixed', 'Food Quality'],
   'biryani was stale and smelled off.': ['negative', 'Food Quality'],
   'pizza was soggy and toppings were missing.': ['negative', 'Food Quality'],
   'quantity was much less than shown in the picture.': ['negative', 'Food Quality'],
@@ -46,7 +46,7 @@ const KNOWN = {
   'delivery fee and platform fee are too high now.': ['negative', 'Pricing & Offers'],
   'coupon said 50% off but discount was only 20 rupees.': ['negative', 'Pricing & Offers'],
   'prices on the app are higher than in the restaurant.': ['negative', 'Pricing & Offers'],
-  'good food, but the fees are getting expensive.': ['neutral', 'Pricing & Offers'],
+  'good food, but the fees are getting expensive.': ['mixed', 'Pricing & Offers'],
 }
 
 // Order matters: the first matching rule wins.
@@ -74,6 +74,6 @@ export function labelComment(text) {
   const theme = THEME_RULES.find(([, re]) => re.test(key))?.[0] ?? 'Other'
   const pos = (key.match(POSITIVE_WORDS) || []).length
   const neg = (key.match(NEGATIVE_WORDS) || []).length
-  const sentiment = pos > neg ? 'positive' : neg > pos ? 'negative' : 'neutral'
+  const sentiment = pos > neg ? 'positive' : neg > pos ? 'negative' : 'mixed'
   return { sentiment, theme }
 }

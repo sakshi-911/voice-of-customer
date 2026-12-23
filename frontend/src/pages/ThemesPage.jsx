@@ -96,7 +96,7 @@ function ThemeRow({ theme, active, onClick }) {
         <p className="mt-0.5 text-xs text-slate-500">
           {theme.count} comments · {fmtPct(theme.pct)}
         </p>
-        <SentimentBar positive={theme.positive} neutral={theme.neutral} negative={theme.negative} className="mt-2 h-1.5" />
+        <SentimentBar positive={theme.positive} mixed={theme.mixed} negative={theme.negative} className="mt-2 h-1.5" />
       </div>
       <ChevronRight className={`size-4 shrink-0 ${active ? 'text-brand-500' : 'text-slate-300'}`} />
     </button>
@@ -108,7 +108,7 @@ function ThemeDetail({ theme, tab, setTab, comments, navigate }) {
   const tabs = [
     { key: '', label: 'All', count: theme.count },
     { key: 'negative', label: 'Negative', count: theme.negative },
-    { key: 'neutral', label: 'Neutral', count: theme.neutral },
+    { key: 'mixed', label: 'Mixed', count: theme.mixed },
     { key: 'positive', label: 'Positive', count: theme.positive },
   ]
   return (
