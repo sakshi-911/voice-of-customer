@@ -119,6 +119,13 @@ export default function SummaryPage({ overview, version, navigate }) {
     <>
       <PageHeader title={TITLE} subtitle={SUBTITLE} actions={actions} />
 
+      {error && (
+        <p role="alert" className="mb-4 flex items-start gap-2 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+          Could not regenerate the summary, so the previous one is still shown. {error}
+        </p>
+      )}
+
       <div className={`space-y-4 transition-opacity ${loading ? 'opacity-60' : ''}`}>
         <Card className="border-brand-100 bg-brand-50/40">
           <div className="flex items-start gap-3">

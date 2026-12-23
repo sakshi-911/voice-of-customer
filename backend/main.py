@@ -1,4 +1,4 @@
-"""Voice of Customers API: Screen 1 (Upload & Analyse) and Screen 2 (Insights Dashboard).
+"""Voice of Customers API: Screens 1 (Upload & Analyse), 2 (Insights Dashboard) and 5 (Executive Summary).
 
 Endpoints (response shapes match frontend/src/api.js):
   GET  /api/health    server up? which AI mode and providers are active
@@ -8,6 +8,7 @@ Endpoints (response shapes match frontend/src/api.js):
   GET  /api/rows      Screen 1 -> 2 handoff: every row with its AI label
   GET  /api/filters   dropdown values for the dashboard and explorer
   GET  /api/dashboard ?city&channel&theme&sentiment&rating&month -> KPIs + chart data (pandas, see dashboard.py)
+  POST /api/summary   executive summary: numbers + AI wording + markdown; body {"force": false} (see summary.py)
 
 Run:  cd backend && .venv/bin/uvicorn main:app --reload --port 8000
 """
@@ -29,6 +30,7 @@ from pydantic import BaseModel
 import ai
 import dashboard
 import data
+import summary
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 load_dotenv(ENV_PATH)
@@ -190,6 +192,21 @@ def get_dashboard(
         )
     except LookupError as exc:
         raise HTTPException(409, str(exc))
+
+
+class SummaryRequest(BaseModel):
+    force: bool = False  # True = ignore the cached summary and ask the AI again
+
+
+@app.post("/api/summary")
+def get_summary(req: Optional[SummaryRequest] = None):
+    load_dotenv(ENV_PATH, override=True)  # pick up API keys added after the server started
+    try:
+        return summary.build_summary(force=bool(req and req.force))
+    except LookupError as exc:
+        raise HTTPException(409, str(exc))
+    except ai.AIError as exc:
+        raise HTTPException(502, str(exc))
 
 
 @app.post("/api/upload")
